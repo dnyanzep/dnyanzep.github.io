@@ -176,8 +176,26 @@ let rows=r.data, students=s.data, pending=p.data;
 app.innerHTML=`<section class="tdash"><header class="tdhead"><div><h2>ज्ञानझेप</h2><small>शिक्षक डॅशबोर्ड</small></div><span>सुधीर उलकार्डे</span></header><div class="tdwelcome"><h2>नमस्कार, गुरुजी!</h2><p>विद्यार्थ्यांच्या शैक्षणिक प्रगतीचा आढावा</p></div><div class="tdstats">${[[students.length,'एकूण विद्यार्थी','♟'],[rows.filter(x=>x.activity_type==='qr_scan').length,'QR स्कॅन','▣'],[rows.filter(x=>x.activity_type==='quiz').length,'प्रश्नमंजुषा','✓'],[pending.length,'नवीन नोंदणी','＋']].map(([n,t,i],k)=>`<${k===3?'button':'div'} class="tdstat tdstat${k}" ${k===3?'id="tdPendingButton" aria-expanded="false"':''}><span aria-hidden="true">${i}</span><strong>${n}</strong><span>${t}</span></${k===3?'button':'div'}>`).join('')}</div><section id="tdPending" hidden><h3>नवीन विद्यार्थी नोंदणी</h3><div id="tdApprovals"></div></section><div class="tdnote">अलीकडील १००० कृतींचा आढावा <button id="tdRefresh">ताज्या नोंदी पहा</button></div><section class="tdsection"><div class="tdline"><h3>मासिक ज्ञानवीर</h3></div><label for="tdMonth">महिना निवडा</label><input type="month" id="tdMonth"><div id="tdLeaders" class="tdwinners"></div><p class="muted">तात्पुरती क्रमवारी — अंतिम पुरस्कार नाहीत.</p><h3>विद्यार्थ्यांची मासिक प्रगती</h3><div class="tdfilters"><input id="tdSearch" placeholder="विद्यार्थी शोधा" aria-label="विद्यार्थी शोधा"><select id="tdRankClass" aria-label="इयत्ता निवडा"><option value="">सर्व इयत्ता</option>${[1,2,3,4].map(n=>`<option value="${n}">इयत्ता ${n}</option>`).join('')}</select></div><div id="tdRankStatus" role="status"></div><div style="overflow-x:auto"><table><thead><tr><th>क्रमांक</th><th>विद्यार्थी</th><th>इयत्ता</th><th>QR गुण</th><th>प्रश्नमंजुषा गुण</th><th>एकूण गुण</th></tr></thead><tbody id="tdRanks"></tbody></table></div></section><details class="tdhistory" id="tdHistory"><summary>मागील महिन्यांचे विजेते</summary><label for="tdHistoryMonth">महिना निवडा</label><input type="month" id="tdHistoryMonth"><div id="tdHistoryStatus" role="status"></div><div id="tdHistoryCards" class="tdwinners"></div></details></section>`;
 const root=app.querySelector('.tdash');const q=id=>root.querySelector('#'+id);
 q('tdRefresh').onclick=()=>teacher();q('tdPendingButton').onclick=()=>{let el=q('tdPending');el.hidden=!el.hidden;q('tdPendingButton').setAttribute('aria-expanded',String(!el.hidden));};
-if(!pending.length)q('tdApprovals').textContent='मान्यतेसाठी नवीन नोंदणी नाही.';
-for(let x of pending){let card=document.createElement('div');card.className='card';let label=document.createElement('p');label.textContent=x.student_name+' · '+x.parent_name+' · इयत्ता '+x.standard;let b=document.createElement('button');b.textContent='संमती तपासून मान्यता द्या';b.onclick=async()=>{if(!confirm('पालकांची ओळख व संमती प्रत्यक्ष तपासली आहे का?'))return;b.disabled=true;try{let r=await cloud.rpc('approve_student',{p_student_id:x.id});if(r.error)throw r.error;await teacher();}catch(e){alert(e.message);b.disabled=false;}};card.append(label,b);q('tdApprovals').append(card);}
+// Refresh only pending registrations; preserve filters, scroll and open panels.
+const pendingUser=session.user.id;
+let pendingTimer=null,pendingBusy=false;
+function stopPendingRefresh(){clearInterval(pendingTimer);document.removeEventListener('visibilitychange',refreshPending);window.removeEventListener('online',refreshPending);}
+async function refreshPending(){
+ if(!root.isConnected||!teacherAccount||session?.user?.id!==pendingUser||mode!=='teacher'){stopPendingRefresh();return;}
+ if(document.hidden||!navigator.onLine||pendingBusy||q('tdApprovals').querySelector('button:disabled'))return;
+ pendingBusy=true;
+ try{
+  const result=await cloud.rpc('get_pending_students');
+  if(result.error)throw result.error;
+  if(!root.isConnected||!teacherAccount||session?.user?.id!==pendingUser||mode!=='teacher'||q('tdApprovals').querySelector('button:disabled'))return;
+  const next=result.data||[];
+  if(JSON.stringify(next)!==JSON.stringify(pending)){pending=next;q('tdPendingButton').querySelector('strong').textContent=String(pending.length);drawPending();}
+ }catch(e){console.warn('Pending registration refresh failed',e.message);}finally{pendingBusy=false;}
+}
+
+function drawPending(){q('tdApprovals').replaceChildren();if(!pending.length)q('tdApprovals').textContent='मान्यतेसाठी नवीन नोंदणी नाही.';
+for(let x of pending){let card=document.createElement('div');card.className='card';let label=document.createElement('p');label.textContent=x.student_name+' · '+x.parent_name+' · इयत्ता '+x.standard;let b=document.createElement('button');b.textContent='संमती तपासून मान्यता द्या';b.onclick=async()=>{if(!confirm('पालकांची ओळख व संमती प्रत्यक्ष तपासली आहे का?'))return;b.disabled=true;try{let r=await cloud.rpc('approve_student',{p_student_id:x.id});if(r.error)throw r.error;await teacher();}catch(e){alert(e.message);b.disabled=false;}};card.append(label,b);q('tdApprovals').append(card);}}
+drawPending();pendingTimer=setInterval(refreshPending,10000);document.addEventListener('visibilitychange',refreshPending);window.addEventListener('online',refreshPending);
 const monthNow=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit'}).formatToParts(new Date());
 const monthValue=monthNow.find(x=>x.type==='year').value+'-'+monthNow.find(x=>x.type==='month').value;
 q('tdMonth').value=monthValue;q('tdMonth').max=monthValue;
